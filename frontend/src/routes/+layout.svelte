@@ -1,11 +1,21 @@
 <script lang="ts">
 	import '../app.css';
+	import { onMount } from 'svelte';
+	import { appState } from '$lib/stores/app.svelte';
+	import AppShell from '$lib/components/layout/AppShell.svelte';
+
 	let { children } = $props();
+
+	onMount(() => {
+		appState.loadAllData();
+	});
 </script>
 
 <svelte:head>
-	<title>Neo4j Graph Explorer</title>
-	<meta name="description" content="Interactive Neo4j Knowledge Graph & Idea Matrix Beta" />
+	<title>Knowledge Matrix | Neo4j Explorer</title>
+	<meta name="description" content="Production-grade Knowledge Graph & Workflow Matrix" />
 </svelte:head>
 
-{@render children()}
+<AppShell>
+	{@render children()}
+</AppShell>

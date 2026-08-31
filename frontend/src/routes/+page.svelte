@@ -1,305 +1,132 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import type { 
-		GraphData, 
-		GraphNode, 
-		Idea, 
-		HierarchyData, 
-		Metadata, 
-		HealthStatus, 
-		IdeaInput 
-	} from '$lib/types';
-	import { 
-		fetchHealth, 
-		fetchGraph, 
-		fetchIdeas, 
-		fetchHierarchy, 
-		fetchMetadata, 
-		createIdea, 
-		updateIdea, 
-		deleteIdea, 
-		seedDemoData, 
-		clearDatabase 
-	} from '$lib/api';
-
-	import Navbar from '$lib/components/Navbar.svelte';
-	import GraphVisualizer from '$lib/components/GraphVisualizer.svelte';
-	import HierarchyExplorer from '$lib/components/HierarchyExplorer.svelte';
+	import { appState } from '$lib/stores/app.svelte';
 	import IdeasGrid from '$lib/components/IdeasGrid.svelte';
-	import IdeaEditorModal from '$lib/components/IdeaEditorModal.svelte';
-	import NodeDetailsDrawer from '$lib/components/NodeDetailsDrawer.svelte';
-
-	// App State
-	let activeView = $state<'graph' | 'tree' | 'grid'>('graph');
-	let searchQuery = $state('');
-	let loading = $state(false);
-	let error = $state<string | null>(null);
-	let toastMessage = $state<string | null>(null);
-
-	// Data States
-	let health = $state<HealthStatus | null>(null);
-	let graphData = $state<GraphData>({ nodes: [], links: [] });
-	let ideas = $state<Idea[]>([]);
-	let hierarchy = $state<HierarchyData>({ areas: [] });
-	let metadata = $state<Metadata>({ areas: [], projects: [], tags: [] });
-
-	// Interactive selection states
-	let selectedNode = $state<GraphNode | null>(null);
-	let isIdeaModalOpen = $state(false);
-	let editingIdea = $state<Idea | null>(null);
-
-	function showToast(msg: string) {
-		toastMessage = msg;
-		setTimeout(() => {
-			if (toastMessage === msg) toastMessage = null;
-		}, 3500);
-	}
-
-	async function loadAllData() {
-		loading = true;
-		error = null;
-		try {
-			const [healthRes, graphRes, ideasRes, hierRes, metaRes] = await Promise.all([
-				fetchHealth().catch(() => null),
-				fetchGraph().catch(() => ({ nodes: [], links: [] })),
-				fetchIdeas().catch(() => []),
-				fetchHierarchy().catch(() => ({ areas: [] })),
-				fetchMetadata().catch(() => ({ areas: [], projects: [], tags: [] }))
-			]);
-
-			health = healthRes;
-			graphData = graphRes;
-			ideas = ideasRes;
-			hierarchy = hierRes;
-			metadata = metaRes;
-		} catch (err: any) {
-			error = err.message || 'Error connecting to Neo4j backend';
-		} finally {
-			loading = false;
-		}
-	}
-
-	async function handleSaveIdea(payload: IdeaInput) {
-		if (payload.id) {
-			await updateIdea(payload.id, {
-				content: payload.content,
-				area: payload.area,
-				project: payload.project,
-				tags: payload.tags
-			});
-			showToast('Idea updated successfully!');
-		} else {
-			await createIdea(payload);
-			showToast('New idea saved to Neo4j graph!');
-		}
-		await loadAllData();
-	}
-
-	async function handleDeleteIdea(id: string) {
-		if (!confirm('Are you sure you want to delete this idea from the Neo4j graph?')) {
-			return;
-		}
-		try {
-			await deleteIdea(id);
-			showToast('Idea deleted from graph.');
-			if (selectedNode && (selectedNode.id === `idea:${id}` || selectedNode.properties?.id === id)) {
-				selectedNode = null;
-			}
-			await loadAllData();
-		} catch (err: any) {
-			alert(err.message || 'Failed to delete idea');
-		}
-	}
-
-	async function handleSeedDemo() {
-		if (!confirm('Seed sample demo ideas into Neo4j graph?')) return;
-		loading = true;
-		try {
-			await seedDemoData();
-			showToast('Sample dataset loaded!');
-			await loadAllData();
-		} catch (err: any) {
-			alert(err.message || 'Failed to seed sample data');
-		} finally {
-			loading = false;
-		}
-	}
-
-	async function handleClearDb() {
-		if (!confirm('⚠️ WARNING: This will detach and delete ALL nodes and relationships in Neo4j. Continue?')) {
-			return;
-		}
-		loading = true;
-		try {
-			await clearDatabase();
-			showToast('Graph cleared.');
-			selectedNode = null;
-			await loadAllData();
-		} catch (err: any) {
-			alert(err.message || 'Failed to clear graph');
-		} finally {
-			loading = false;
-		}
-	}
-
-	function handleOpenNewIdea(presetArea = '', presetProject = '') {
-		editingIdea = presetArea || presetProject ? {
-			id: '',
-			content: '',
-			created_at: '',
-			area: presetArea,
-			project: presetProject,
-			tags: []
-		} : null;
-		isIdeaModalOpen = true;
-	}
-
-	function handleEditIdea(idea: Idea) {
-		editingIdea = idea;
-		isIdeaModalOpen = true;
-	}
-
-	function handleLocateInGraph(nodeId: string) {
-		activeView = 'graph';
-		const target = graphData.nodes.find((n) => n.id === nodeId);
-		if (target) {
-			selectedNode = target;
-		}
-	}
-
-	onMount(() => {
-		loadAllData();
-	});
+	import KanbanBoard from '$lib/components/KanbanBoard.svelte';
+	import GraphVisualizer from '$lib/components/GraphVisualizer.svelte';
+	import SystemView from '$lib/components/views/SystemView.svelte';
+	import { AlertCircle, RefreshCw } from 'lucide-svelte';
 </script>
 
-<div class="app-layout">
-	<!-- Navbar Header -->
-	<Navbar
-		bind:activeView
-		bind:searchQuery
-		{health}
-		{loading}
-		onOpenNewIdea={() => handleOpenNewIdea()}
-		onSeedDemo={handleSeedDemo}
-		onClearDb={handleClearDb}
-		onRefresh={loadAllData}
-	/>
-
-	<!-- Toast Notification Banner -->
-	{#if toastMessage}
-		<div class="toast-banner" role="status">
-			<span class="toast-dot"></span>
-			<span>{toastMessage}</span>
+<div class="page-container">
+	{#if appState.error && !appState.health}
+		<div class="connection-error-banner">
+			<div class="error-content">
+				<AlertCircle size={18} />
+				<span>Unable to connect to Neo4j backend. Verify that the FastAPI server and Neo4j are running.</span>
+			</div>
+			<button class="btn btn-secondary btn-sm" onclick={() => appState.loadAllData()}>
+				<RefreshCw size={13} class={appState.loading ? 'spin' : ''} />
+				<span>Retry</span>
+			</button>
 		</div>
 	{/if}
 
-	<!-- Main Workspace View -->
-	<main class="workspace-main">
-		{#if activeView === 'graph'}
-			<GraphVisualizer
-				{graphData}
-				{searchQuery}
-				{selectedNode}
-				onNodeSelect={(node) => (selectedNode = node)}
-			/>
-		{:else if activeView === 'tree'}
-			<HierarchyExplorer
-				{hierarchy}
-				{searchQuery}
-				onEditIdea={handleEditIdea}
-				onDeleteIdea={handleDeleteIdea}
-				onAddIdeaInProject={(area, project) => handleOpenNewIdea(area, project)}
-				onLocateInGraph={handleLocateInGraph}
-			/>
-		{:else if activeView === 'grid'}
+	<!-- Render only the currently selected workspace view (Ideas Matrix is primary) -->
+	{#if appState.activeView === 'ideas'}
+		<div class="view-panel animate-fade-in">
 			<IdeasGrid
-				{ideas}
-				{metadata}
-				{searchQuery}
-				onEditIdea={handleEditIdea}
-				onDeleteIdea={handleDeleteIdea}
-				onLocateInGraph={handleLocateInGraph}
+				ideas={appState.ideas}
+				tasks={appState.tasks}
+				metadata={appState.metadata}
+				searchQuery={appState.searchQuery}
+				bind:selectedArea={appState.ideasSelectedArea}
+				bind:selectedTag={appState.ideasSelectedTag}
+				bind:selectedStatus={appState.ideasSelectedStatus}
+				onEditIdea={(idea) => appState.openEditIdeaModal(idea)}
+				onDeleteIdea={(id) => appState.removeIdea(id)}
+				onLocateInGraph={(nodeId) => appState.locateNodeInGraph(nodeId)}
+				onUpdateStatus={(id, s) => appState.changeIdeaStatus(id, s)}
+				onAddEntry={(id, c) => appState.appendIdeaEntry(id, c)}
+				onDeleteEntry={(id, eid) => appState.removeIdeaEntry(id, eid)}
+				onEditEntry={(id, eid, c) => appState.editIdeaEntry(id, eid, c)}
+				onMergeEntries={(id, eids, c) => appState.mergeIdeaEntries(id, eids, c)}
+				onUpdateTaskStatus={(id, s) => appState.changeTaskStatus(id, s)}
 			/>
-		{/if}
-	</main>
-
-	<!-- Slide-over details drawer for selected node -->
-	<NodeDetailsDrawer
-		node={selectedNode}
-		{graphData}
-		onClose={() => (selectedNode = null)}
-		onSelectNode={(node) => (selectedNode = node)}
-		onEditIdea={handleEditIdea}
-		onDeleteIdea={handleDeleteIdea}
-		onAddIdeaInProject={(area, project) => handleOpenNewIdea(area, project)}
-	/>
-
-	<!-- Idea Create & Edit Modal -->
-	<IdeaEditorModal
-		isOpen={isIdeaModalOpen}
-		initialData={editingIdea}
-		{metadata}
-		onClose={() => {
-			isIdeaModalOpen = false;
-			editingIdea = null;
-		}}
-		onSave={handleSaveIdea}
-	/>
+		</div>
+	{:else if appState.activeView === 'kanban'}
+		<div class="view-panel animate-fade-in">
+			<KanbanBoard
+				tasks={appState.tasks}
+				projects={appState.projects}
+				ideas={appState.ideas}
+				metadata={appState.metadata}
+				searchQuery={appState.searchQuery}
+				bind:collapsedSwimlanes={appState.kanbanCollapsedSwimlanes}
+				bind:layoutMode={appState.kanbanLayoutMode}
+				bind:selectedArea={appState.kanbanSelectedArea}
+				bind:selectedProject={appState.kanbanSelectedProject}
+				bind:selectedTag={appState.kanbanSelectedTag}
+				onUpdateTaskStatus={(id, s) => appState.changeTaskStatus(id, s)}
+				onUpdateProjectStatus={(p, s) => appState.changeProjectStatus(p, s)}
+				onAddTask={(t) => appState.saveTask(t)}
+				onEditTask={(t) => appState.openEditTaskModal(t)}
+				onDeleteTask={(id) => appState.removeTask(id)}
+				onLocateInGraph={(nodeId) => appState.locateNodeInGraph(nodeId)}
+			/>
+		</div>
+	{:else if appState.activeView === 'graph'}
+		<div class="view-panel animate-fade-in">
+			<GraphVisualizer
+				graphData={appState.graphData}
+				searchQuery={appState.searchQuery}
+				selectedNode={appState.selectedNode}
+				bind:visibleTypes={appState.graphVisibleTypes}
+				bind:isPaused={appState.graphIsPaused}
+				onNodeSelect={(node) => (appState.selectedNode = node)}
+			/>
+		</div>
+	{:else if appState.activeView === 'system'}
+		<div class="view-panel animate-fade-in">
+			<SystemView />
+		</div>
+	{/if}
 </div>
 
 <style>
-	.app-layout {
+	.page-container {
+		width: 100%;
+		height: 100%;
 		display: flex;
 		flex-direction: column;
-		height: 100vh;
-		width: 100vw;
-		background: var(--bg-canvas);
-		overflow: hidden;
 		position: relative;
+		overflow: hidden;
 	}
 
-	.workspace-main {
+	.view-panel {
+		width: 100%;
+		height: 100%;
 		flex: 1;
-		height: calc(100vh - 64px);
 		position: relative;
 		overflow: hidden;
+		display: flex;
+		flex-direction: column;
 	}
 
-	.toast-banner {
-		position: absolute;
-		top: 76px;
-		right: 24px;
-		background: var(--bg-surface-elevated);
-		border: 1px solid var(--border-medium);
-		color: var(--text-primary);
-		padding: 10px 16px;
-		border-radius: var(--radius-md);
-		font-size: 13px;
-		font-weight: 600;
-		box-shadow: var(--shadow-lg);
-		z-index: 999;
+	.connection-error-banner {
+		background: rgba(239, 68, 68, 0.15);
+		border-bottom: 1px solid rgba(239, 68, 68, 0.3);
+		padding: 10px 20px;
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		animation: toastSlide 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+		justify-content: space-between;
+		gap: 16px;
+		z-index: 20;
+		color: #fca5a5;
+		font-size: 13px;
 	}
 
-	.toast-dot {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--success);
-		box-shadow: 0 0 8px var(--success);
+	.error-content {
+		display: flex;
+		align-items: center;
+		gap: 10px;
 	}
 
-	@keyframes toastSlide {
-		from {
-			opacity: 0;
-			transform: translateY(-8px) scale(0.96);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0) scale(1);
-		}
+	:global(.spin) {
+		animation: spin 1s linear infinite;
+	}
+
+	@keyframes spin {
+		from { transform: rotate(0deg); }
+		to { transform: rotate(360deg); }
 	}
 </style>

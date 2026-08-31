@@ -1,4 +1,4 @@
-export type NodeLabel = 'Area' | 'Project' | 'Idea' | 'Tag' | string;
+export type NodeLabel = 'Area' | 'Project' | 'Idea' | 'Task' | 'Tag' | 'Entry' | string;
 
 export interface GraphNode {
 	id: string;
@@ -29,25 +29,74 @@ export interface GraphData {
 	links: GraphLink[];
 }
 
+export type IdeaStatus = 'backlog' | 'todo' | 'in_progress' | 'done';
+export type WorkflowStatus = 'backlog' | 'todo' | 'in_progress' | 'done';
+export type TaskStatus = 'backlog' | 'todo' | 'in_progress' | 'done';
+
+export interface TaskItem {
+	id: string;
+	title: string;
+	description?: string | null;
+	status: WorkflowStatus;
+	created_at: string;
+	project?: string | null;
+	area?: string | null;
+	idea?: string | null;
+	idea_id?: string | null;
+	tags: string[];
+}
+
+export interface ProjectItem {
+	name: string;
+	status: WorkflowStatus;
+	area?: string | null;
+	ideas_count: number;
+	tasks_count: number;
+	tasks_completed_count: number;
+	tags: string[];
+	ideas: string[];
+}
+
+export interface ProjectTask {
+	id: string;
+	title: string;
+	description?: string | null;
+	status: WorkflowStatus;
+	created_at: string;
+	project?: string | null;
+}
+
+export interface IdeaEntry {
+	id: string;
+	content: string;
+	created_at: string;
+}
+
 export interface Idea {
 	id: string;
 	content: string;
 	created_at: string;
+	status: IdeaStatus;
 	area?: string | null;
 	project?: string | null;
+	projects?: string[];
 	tags: string[];
+	entries: IdeaEntry[];
 }
 
 export interface HierarchyIdea {
 	id: string;
 	content: string;
 	created_at: string;
+	status: IdeaStatus;
 	tags: string[];
+	entries: IdeaEntry[];
 }
 
 export interface HierarchyProject {
 	name: string;
 	ideas: HierarchyIdea[];
+	tasks?: ProjectTask[];
 }
 
 export interface HierarchyArea {
@@ -85,8 +134,20 @@ export interface HealthStatus {
 export interface IdeaInput {
 	id?: string;
 	area: string;
-	project: string;
 	content: string;
-	tags: string[];
+	project?: string | null;
+	projects?: string[];
+	tags?: string[];
+	status?: IdeaStatus;
 	created_at?: string;
+	entries?: { content: string; created_at?: string }[];
 }
+
+export interface ProjectInput {
+	name: string;
+	area?: string;
+	status?: WorkflowStatus;
+	tags?: string[];
+	idea_id?: string;
+}
+

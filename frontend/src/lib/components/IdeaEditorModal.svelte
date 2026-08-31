@@ -1,6 +1,20 @@
 <script lang="ts">
-	import type { Idea, Metadata, IdeaInput } from '$lib/types';
-	import { X, Plus, Sparkles, Hash, Layers, Folder, ArrowRight } from 'lucide-svelte';
+	import type { Idea, IdeaStatus, Metadata, IdeaInput, IdeaEntry } from '$lib/types';
+	import Badge from '$lib/components/common/Badge.svelte';
+	import { 
+		X, 
+		Plus, 
+		Sparkles, 
+		Layers, 
+		Folder, 
+		Hash, 
+		BookOpen, 
+		ChevronDown, 
+		ChevronUp, 
+		Check, 
+		Zap,
+		Send
+	} from 'lucide-svelte';
 
 	interface Props {
 		isOpen?: boolean;
@@ -20,30 +34,72 @@
 
 	let content = $state('');
 	let area = $state('');
+	let isAddingNewArea = $state(false);
+	let newAreaInput = $state('');
+
+	// Initial research note
+	let initialResearch = $state('');
+
+	// Optional evolution properties (collapsed by default for new ideas)
+	let showAdvanced = $state(false);
 	let project = $state('');
+	let status = $state<IdeaStatus>('backlog');
 	let tags = $state<string[]>([]);
 	let tagInput = $state('');
+
 	let isSubmitting = $state(false);
 	let errorMessage = $state('');
+	let textareaEl = $state<HTMLTextAreaElement | null>(null);
 
-	// When initialData changes or modal opens, populate fields
+	// Default available areas
+	let availableAreas = $derived.by(() => {
+		const list = new Set<string>(['hobby', 'home', 'work', ...metadata.areas]);
+		return Array.from(list).filter(Boolean);
+	});
+
 	$effect(() => {
 		if (isOpen) {
 			if (initialData) {
 				content = initialData.content || '';
-				area = initialData.area || '';
+				area = initialData.area || availableAreas[0] || 'hobby';
 				project = initialData.project || '';
+				status = initialData.status || 'backlog';
 				tags = [...(initialData.tags || [])];
+				showAdvanced = !!(initialData.project || (initialData.tags && initialData.tags.length > 0));
+				initialResearch = '';
 			} else {
 				content = '';
-				area = metadata.areas[0] || 'hobby';
+				area = availableAreas[0] || 'hobby';
 				project = '';
+				status = 'backlog';
 				tags = [];
+				showAdvanced = false;
+				initialResearch = '';
 			}
+			isAddingNewArea = false;
+			newAreaInput = '';
 			tagInput = '';
 			errorMessage = '';
+
+			setTimeout(() => {
+				textareaEl?.focus();
+			}, 50);
 		}
 	});
+
+	function selectArea(selected: string) {
+		area = selected.trim().toLowerCase();
+		isAddingNewArea = false;
+	}
+
+	function handleAddNewArea() {
+		const clean = newAreaInput.trim().toLowerCase();
+		if (clean) {
+			area = clean;
+			isAddingNewArea = false;
+			newAreaInput = '';
+		}
+	}
 
 	function handleAddTag() {
 		const clean = tagInput.trim().toLowerCase().replace(/^#+/, '');
@@ -66,68 +122,80 @@
 		tags = tags.filter((t) => t !== tagToRemove);
 	}
 
-	function addSuggestedTag(tag: string) {
-		if (!tags.includes(tag)) {
-			tags = [...tags, tag];
-		}
-	}
-
 	async function handleSubmit() {
-		if (!content.trim()) {
-			errorMessage = 'Please enter idea content.';
+		const cleanContent = content.trim();
+		const cleanArea = area.trim().toLowerCase();
+
+		if (!cleanContent) {
+			errorMessage = 'Please describe your idea.';
 			return;
 		}
-		if (!area.trim()) {
-			errorMessage = 'Please specify an Area (e.g., home, hobby, work).';
-			return;
-		}
-		if (!project.trim()) {
-			errorMessage = 'Please specify a Project name.';
+
+		if (!cleanArea) {
+			errorMessage = 'Please select or enter an area.';
 			return;
 		}
 
 		isSubmitting = true;
 		errorMessage = '';
+
 		try {
+			const entriesList: { content: string; created_at?: string }[] = [];
+			if (initialResearch.trim()) {
+				entriesList.push({
+					content: initialResearch.trim()
+				});
+			}
+
 			await onSave({
 				id: initialData?.id,
-				content: content.trim(),
-				area: area.trim().toLowerCase(),
-				project: project.trim().toLowerCase(),
-				tags: tags
+				content: cleanContent,
+				area: cleanArea,
+				project: project.trim() ? project.trim().toLowerCase() : undefined,
+				tags: tags,
+				status: status,
+				entries: entriesList.length > 0 ? entriesList : undefined
 			});
 			onClose();
 		} catch (err: any) {
-			errorMessage = err.message || 'Failed to save idea to Neo4j';
+			errorMessage = err.message || 'Failed to save idea';
 		} finally {
 			isSubmitting = false;
 		}
 	}
+
+	function handleKeyDown(e: KeyboardEvent) {
+		if (e.key === 'Escape') {
+			onClose();
+		} else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+			handleSubmit();
+		}
+	}
 </script>
 
+<svelte:window onkeydown={handleKeyDown} />
+
 {#if isOpen}
-	<div class="modal-backdrop" onclick={onClose} role="presentation">
-		<!-- svelte-ignore a11y_click_events_have_key_events -->
-		<div class="modal-container" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
-			<!-- Modal Header -->
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="modal-backdrop" onclick={onClose}>
+		<div class="modal-card" onclick={(e) => e.stopPropagation()}>
+			<!-- Header -->
 			<div class="modal-header">
-				<div class="header-title-group">
-					<div class="modal-badge">
-						<Sparkles size={16} />
-					</div>
-					<div>
-						<h2 class="modal-title">{initialData ? 'Edit Idea' : 'New Graph Idea'}</h2>
-						<p class="modal-subtitle">
-							Creates or updates linked nodes in the Neo4j knowledge graph
-						</p>
-					</div>
+				<div class="header-titles">
+					<h3 class="modal-title">
+						{initialData ? 'Edit Idea' : 'Capture Idea'}
+					</h3>
+					<span class="modal-subtitle">
+						Anchor raw thoughts to an Area. Research, projects, and tasks can evolve later.
+					</span>
 				</div>
-				<button class="btn-ghost btn-icon" onclick={onClose} aria-label="Close modal">
-					<X size={18} />
+				<button class="btn-icon" onclick={onClose} aria-label="Close modal">
+					<X size={16} />
 				</button>
 			</div>
 
-			<!-- Modal Body -->
+			<!-- Form Body -->
 			<div class="modal-body">
 				{#if errorMessage}
 					<div class="error-banner">
@@ -135,208 +203,246 @@
 					</div>
 				{/if}
 
-				<!-- Idea Content -->
+				<!-- 1. The Idea Content -->
 				<div class="form-group">
-					<label for="idea-content" class="input-label">Idea Description / Content *</label>
+					<label for="idea-content" class="field-label">
+						<span>Idea / Raw Concept</span>
+						<span class="required">*</span>
+					</label>
 					<textarea
 						id="idea-content"
+						bind:this={textareaEl}
 						bind:value={content}
-						rows="3"
-						placeholder="What is the core concept or plan? (e.g., setup self-hosted auth service)"
-						class="input-textarea"
-						required
+						placeholder="What is your idea, spark, or hypothesis?"
+						rows={3}
+						class="text-input textarea"
 					></textarea>
 				</div>
 
-				<!-- Area & Project Inputs Grid -->
-				<div class="grid-2-cols">
-					<!-- Area -->
-					<div class="form-group">
-						<label for="idea-area" class="input-label">
-							<Layers size={13} class="inline-icon" /> Area *
-						</label>
-						<input
-							id="idea-area"
-							type="text"
-							bind:value={area}
-							placeholder="e.g. home, hobby, work"
-							class="input-text"
-							list="area-suggestions"
-							required
-						/>
-						<datalist id="area-suggestions">
-							{#each metadata.areas as a}
-								<option value={a}>{a}</option>
-							{/each}
-						</datalist>
-						
-						<!-- Existing Area Pills -->
-						{#if metadata.areas.length > 0}
-							<div class="quick-chips">
-								{#each metadata.areas as a}
-									<button
-										type="button"
-										class="mini-chip {area.toLowerCase() === a.toLowerCase() ? 'selected-chip' : ''}"
-										onclick={() => (area = a)}
-									>
-										{a}
-									</button>
-								{/each}
-							</div>
-						{/if}
-					</div>
+				<!-- 2. The Area Selection (1-Click Pills) -->
+				<div class="form-group">
+					<label class="field-label">
+						<Layers size={13} class="text-area" />
+						<span>Related Area</span>
+						<span class="required">*</span>
+					</label>
 
-					<!-- Project -->
-					<div class="form-group">
-						<label for="idea-project" class="input-label">
-							<Folder size={13} class="inline-icon" /> Project *
-						</label>
-						<input
-							id="idea-project"
-							type="text"
-							bind:value={project}
-							placeholder="e.g. security system, hyprland"
-							class="input-text"
-							list="project-suggestions"
-							required
-						/>
-						<datalist id="project-suggestions">
-							{#each metadata.projects as p}
-								<option value={p.name}>{p.name} ({p.area || 'unassigned'})</option>
-							{/each}
-						</datalist>
+					<div class="area-pill-row">
+						{#each availableAreas as aName}
+							<button
+								type="button"
+								class="area-pill {area === aName ? 'active' : ''}"
+								onclick={() => selectArea(aName)}
+							>
+								{#if area === aName}
+									<Check size={12} class="check-icon" />
+								{/if}
+								<span>{aName}</span>
+							</button>
+						{/each}
 
-						<!-- Existing Project Pills matching current area -->
-						{#if metadata.projects.length > 0}
-							<div class="quick-chips">
-								{#each metadata.projects.filter(p => !area || p.area === area.toLowerCase()).slice(0, 4) as p}
-									<button
-										type="button"
-										class="mini-chip {project.toLowerCase() === p.name.toLowerCase() ? 'selected-chip' : ''}"
-										onclick={() => {
-											project = p.name;
-											if (p.area) area = p.area;
-										}}
-									>
-										{p.name}
-									</button>
-								{/each}
+						{#if !isAddingNewArea}
+							<button
+								type="button"
+								class="area-pill add-new"
+								onclick={() => (isAddingNewArea = true)}
+							>
+								<Plus size={12} />
+								<span>New Area</span>
+							</button>
+						{:else}
+							<div class="new-area-box">
+								<input
+									type="text"
+									bind:value={newAreaInput}
+									placeholder="Area name..."
+									class="new-area-input"
+									onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddNewArea())}
+								/>
+								<button type="button" class="btn btn-primary btn-xs" onclick={handleAddNewArea}>
+									Add
+								</button>
+								<button type="button" class="btn btn-ghost btn-xs" onclick={() => (isAddingNewArea = false)}>
+									<X size={12} />
+								</button>
 							</div>
 						{/if}
 					</div>
 				</div>
 
-				<!-- Tags Input -->
-				<div class="form-group">
-					<label for="idea-tags" class="input-label">
-						<Hash size={13} class="inline-icon" /> Tags
-					</label>
-					<div class="tag-input-container">
-						{#each tags as tag}
-							<span class="tag-pill">
-								#{tag}
-								<button type="button" class="tag-remove-btn" onclick={() => removeTag(tag)}>
-									<X size={12} />
-								</button>
-							</span>
-						{/each}
-						<input
-							id="idea-tags"
-							type="text"
-							placeholder={tags.length === 0 ? "Type tag & hit Enter (e.g. homelab, lua)" : "Add tag..."}
-							bind:value={tagInput}
-							onkeydown={handleTagKeyDown}
-							class="tag-inline-input"
-						/>
+				<!-- 3. Initial Research / Findings (First-Class Feature) -->
+				{#if !initialData}
+					<div class="form-group research-group">
+						<label for="idea-research" class="field-label">
+							<BookOpen size={13} class="text-entry" />
+							<span>Initial Research / Findings (Optional)</span>
+						</label>
+						<textarea
+							id="idea-research"
+							bind:value={initialResearch}
+							placeholder="Add any initial findings, links, benchmarks, or notes..."
+							rows={2}
+							class="text-input textarea research-textarea"
+						></textarea>
 					</div>
+				{/if}
 
-					<!-- Tag Suggestions -->
-					{#if metadata.tags.length > 0}
-						<div class="tag-suggestions-box">
-							<span class="suggestions-label">Popular tags:</span>
-							<div class="suggestions-list">
-								{#each metadata.tags.slice(0, 8) as t}
-									<button
-										type="button"
-										class="suggestion-chip {tags.includes(t.name) ? 'already-added' : ''}"
-										onclick={() => addSuggestedTag(t.name)}
-										disabled={tags.includes(t.name)}
-									>
-										#{t.name}
-										<span class="chip-count">({t.count})</span>
-									</button>
-								{/each}
+				<!-- 4. Collapsible Evolution Section (Project, Tags, Status) -->
+				<div class="advanced-section">
+					<button
+						type="button"
+						class="advanced-toggle-btn"
+						onclick={() => (showAdvanced = !showAdvanced)}
+					>
+						<div class="advanced-left">
+							<span>Evolve & Categorize (Project, Tags, Status)</span>
+						</div>
+						{#if showAdvanced}
+							<ChevronUp size={14} />
+						{:else}
+							<ChevronDown size={14} />
+						{/if}
+					</button>
+
+					{#if showAdvanced}
+						<div class="advanced-content">
+							<!-- Project Attachment -->
+							<div class="form-group">
+								<label for="idea-project" class="field-label">
+									<Folder size={13} class="text-project" />
+									<span>Target Project (Optional)</span>
+								</label>
+								<input
+									id="idea-project"
+									type="text"
+									bind:value={project}
+									placeholder="e.g. security system, wallpaper engine"
+									class="text-input"
+									list="projects-list"
+								/>
+								<datalist id="projects-list">
+									{#each metadata.projects as p}
+										<option value={p.name}></option>
+									{/each}
+								</datalist>
+							</div>
+
+							<!-- Workflow Status -->
+							<div class="form-group">
+								<label for="idea-status" class="field-label">
+									<span>Status</span>
+								</label>
+								<select id="idea-status" bind:value={status} class="text-input select-input">
+									<option value="backlog">Backlog (Idea stage)</option>
+									<option value="todo">To Do (Ready for work)</option>
+									<option value="in_progress">In Progress (Active)</option>
+									<option value="done">Done (Completed)</option>
+								</select>
+							</div>
+
+							<!-- Tags -->
+							<div class="form-group">
+								<label class="field-label">
+									<Hash size={13} class="text-tag" />
+									<span>Semantic Tags (Optional)</span>
+								</label>
+
+								<div class="tags-input-box">
+									{#each tags as tag}
+										<span class="badge badge-tag badge-sm">
+											#{tag}
+											<button type="button" class="tag-del-btn" onclick={() => removeTag(tag)}>
+												<X size={10} />
+											</button>
+										</span>
+									{/each}
+
+									<input
+										type="text"
+										bind:value={tagInput}
+										onkeydown={handleTagKeyDown}
+										placeholder={tags.length === 0 ? 'Type tag and press Enter...' : 'Add tag...'}
+										class="tag-inline-input"
+									/>
+								</div>
 							</div>
 						</div>
 					{/if}
 				</div>
-
-				<!-- Graph Structure Preview Blueprint -->
-				<div class="graph-blueprint">
-					<div class="blueprint-label">Neo4j Cypher Structure Preview</div>
-					<div class="blueprint-chain">
-						<span class="bp-node bp-area">Area: {area || '...'}</span>
-						<span class="bp-arrow">&larr;[:PART_OF]&minus;</span>
-						<span class="bp-node bp-project">Project: {project || '...'}</span>
-						<span class="bp-arrow">&larr;[:BELONGS_TO]&minus;</span>
-						<span class="bp-node bp-idea">Idea</span>
-						{#if tags.length > 0}
-							<span class="bp-arrow">&minus;[:HAS_TAG]&rarr;</span>
-							<span class="bp-node bp-tag">[{tags.map(t => '#' + t).join(', ')}]</span>
-						{/if}
-					</div>
-				</div>
 			</div>
 
-			<!-- Modal Footer -->
+			<!-- Footer Actions -->
 			<div class="modal-footer">
-				<button class="btn btn-secondary" onclick={onClose} disabled={isSubmitting}>
-					Cancel
-				</button>
-				<button class="btn btn-primary" onclick={handleSubmit} disabled={isSubmitting}>
-					{#if isSubmitting}
-						Saving to Neo4j...
-					{:else}
-						{initialData ? 'Save Changes' : 'Insert into Graph'}
-					{/if}
-				</button>
+				<div class="footer-hint">
+					<kbd>⌘</kbd> + <kbd>↵</kbd> to save
+				</div>
+
+				<div class="footer-actions">
+					<button type="button" class="btn btn-secondary" onclick={onClose}>
+						Cancel
+					</button>
+
+					<button
+						type="button"
+						class="btn btn-primary"
+						onclick={handleSubmit}
+						disabled={isSubmitting || !content.trim()}
+					>
+						<Zap size={14} />
+						<span>{isSubmitting ? 'Saving...' : initialData ? 'Save Changes' : 'Capture Idea'}</span>
+					</button>
+				</div>
 			</div>
 		</div>
 	</div>
 {/if}
 
 <style>
-	.modal-header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 18px 24px;
-		border-bottom: 1px solid var(--border-subtle);
-	}
-
-	.header-title-group {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-	}
-
-	.modal-badge {
-		width: 34px;
-		height: 34px;
-		background: var(--node-idea-bg);
-		border: 1px solid var(--node-idea-border);
-		border-radius: var(--radius-md);
+	.modal-backdrop {
+		position: fixed;
+		inset: 0;
+		background: rgba(4, 7, 13, 0.75);
+		backdrop-filter: blur(8px);
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		color: var(--primary);
+		padding: 20px;
+		z-index: 1000;
+		animation: fadeIn 0.15s ease-out;
+	}
+
+	.modal-card {
+		background: var(--bg-surface);
+		border: 1px solid var(--border-medium);
+		border-radius: var(--radius-xl);
+		box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
+		width: 100%;
+		max-width: 540px;
+		max-height: 90vh;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+	}
+
+	.modal-header {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		padding: 20px 24px;
+		border-bottom: 1px solid var(--border-subtle);
+		background: var(--bg-surface-elevated);
+	}
+
+	.header-titles {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
 	}
 
 	.modal-title {
 		font-size: 16px;
 		font-weight: 700;
 		color: var(--text-primary);
-		line-height: 1.2;
 	}
 
 	.modal-subtitle {
@@ -346,66 +452,175 @@
 
 	.modal-body {
 		padding: 20px 24px;
+		overflow-y: auto;
 		display: flex;
 		flex-direction: column;
-		gap: 16px;
+		gap: 18px;
 	}
 
 	.error-banner {
 		background: var(--danger-bg);
 		border: 1px solid var(--danger-border);
 		color: #fca5a5;
-		padding: 10px 14px;
+		padding: 8px 12px;
 		border-radius: var(--radius-md);
-		font-size: 13px;
-		font-weight: 500;
-	}
-
-	.grid-2-cols {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 16px;
+		font-size: 12px;
 	}
 
 	.form-group {
 		display: flex;
 		flex-direction: column;
+		gap: 6px;
 	}
 
-	:global(.inline-icon) {
-		vertical-align: -2px;
-		margin-right: 2px;
+	.field-label {
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--text-secondary);
+		display: flex;
+		align-items: center;
+		gap: 6px;
 	}
 
-	.quick-chips {
+	.required {
+		color: var(--danger);
+	}
+
+	.text-input {
+		background: var(--bg-input);
+		border: 1px solid var(--border-subtle);
+		border-radius: var(--radius-md);
+		padding: 9px 12px;
+		color: var(--text-primary);
+		font-family: var(--font-sans);
+		font-size: 13px;
+		outline: none;
+		transition: border-color var(--transition-fast);
+		width: 100%;
+	}
+
+	.text-input:focus {
+		border-color: var(--border-focus);
+	}
+
+	.textarea {
+		resize: vertical;
+		min-height: 80px;
+		line-height: 1.5;
+	}
+
+	.research-group {
+		background: rgba(6, 182, 212, 0.05);
+		border: 1px dashed rgba(6, 182, 212, 0.25);
+		border-radius: var(--radius-md);
+		padding: 12px;
+	}
+
+	.research-textarea {
+		background: var(--bg-surface);
+	}
+
+	.area-pill-row {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 4px;
-		margin-top: 6px;
+		align-items: center;
+		gap: 8px;
 	}
 
-	.mini-chip {
+	.area-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 6px 14px;
+		border-radius: var(--radius-full);
 		background: var(--bg-surface-elevated);
 		border: 1px solid var(--border-subtle);
-		border-radius: var(--radius-sm);
-		padding: 2px 6px;
-		font-size: 11px;
 		color: var(--text-secondary);
+		font-family: var(--font-sans);
+		font-size: 12px;
+		font-weight: 600;
 		cursor: pointer;
+		text-transform: capitalize;
 		transition: all var(--transition-fast);
 	}
 
-	.mini-chip:hover {
+	.area-pill:hover {
+		background: var(--bg-surface-hover);
+		border-color: var(--border-medium);
+		color: var(--text-primary);
+	}
+
+	.area-pill.active {
+		background: var(--node-area-bg);
+		color: var(--node-area);
+		border-color: var(--node-area-border);
+		box-shadow: 0 0 12px rgba(16, 185, 129, 0.2);
+	}
+
+	.area-pill.add-new {
+		border-style: dashed;
+		color: var(--text-muted);
+	}
+	.area-pill.add-new:hover {
+		color: var(--text-primary);
+		border-color: var(--primary);
+	}
+
+	.new-area-box {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.new-area-input {
+		background: var(--bg-input);
+		border: 1px solid var(--border-focus);
+		border-radius: var(--radius-full);
+		padding: 4px 10px;
+		font-size: 12px;
+		color: var(--text-primary);
+		outline: none;
+		width: 110px;
+	}
+
+	.advanced-section {
+		border: 1px solid var(--border-subtle);
+		border-radius: var(--radius-md);
+		background: var(--bg-surface-elevated);
+		overflow: hidden;
+	}
+
+	.advanced-toggle-btn {
+		width: 100%;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 10px 14px;
+		background: transparent;
+		border: none;
+		color: var(--text-secondary);
+		font-family: var(--font-sans);
+		font-size: 12px;
+		font-weight: 600;
+		cursor: pointer;
+		transition: background var(--transition-fast);
+	}
+
+	.advanced-toggle-btn:hover {
 		background: var(--bg-surface-hover);
 		color: var(--text-primary);
 	}
 
-	.mini-chip.selected-chip {
-		border-color: var(--primary);
-		color: var(--primary);
+	.advanced-content {
+		padding: 14px;
+		border-top: 1px solid var(--border-subtle);
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		background: var(--bg-surface);
 	}
 
-	.tag-input-container {
+	.tags-input-box {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -414,29 +629,10 @@
 		border: 1px solid var(--border-subtle);
 		border-radius: var(--radius-md);
 		padding: 6px 10px;
-		min-height: 42px;
-		transition: border-color var(--transition-fast);
+		min-height: 40px;
 	}
 
-	.tag-input-container:focus-within {
-		border-color: var(--border-focus);
-		box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
-	}
-
-	.tag-pill {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		background: var(--node-tag-bg);
-		border: 1px solid var(--node-tag-border);
-		color: #fda4af;
-		border-radius: var(--radius-full);
-		padding: 2px 8px;
-		font-size: 12px;
-		font-weight: 600;
-	}
-
-	.tag-remove-btn {
+	.tag-del-btn {
 		background: transparent;
 		border: none;
 		color: inherit;
@@ -444,123 +640,63 @@
 		display: flex;
 		align-items: center;
 		padding: 0;
+		margin-left: 2px;
 		opacity: 0.7;
 	}
-
-	.tag-remove-btn:hover {
+	.tag-del-btn:hover {
 		opacity: 1;
 	}
 
 	.tag-inline-input {
 		flex: 1;
-		min-width: 120px;
+		min-width: 100px;
 		background: transparent;
 		border: none;
-		outline: none;
 		color: var(--text-primary);
-		font-size: 13px;
-	}
-
-	.tag-suggestions-box {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px;
-		margin-top: 8px;
-	}
-
-	.suggestions-label {
-		font-size: 11px;
-		color: var(--text-muted);
-	}
-
-	.suggestions-list {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px;
-	}
-
-	.suggestion-chip {
-		background: var(--bg-surface-elevated);
-		border: 1px solid var(--border-subtle);
-		border-radius: var(--radius-sm);
-		padding: 2px 6px;
-		font-size: 11px;
-		color: var(--text-secondary);
-		cursor: pointer;
-		transition: all var(--transition-fast);
-	}
-
-	.suggestion-chip:hover:not(:disabled) {
-		background: var(--node-tag-bg);
-		border-color: var(--node-tag-border);
-		color: #fda4af;
-	}
-
-	.suggestion-chip.already-added {
-		opacity: 0.4;
-		cursor: not-allowed;
-	}
-
-	.chip-count {
-		font-family: var(--font-mono);
-		font-size: 10px;
-		opacity: 0.7;
-	}
-
-	.graph-blueprint {
-		background: var(--bg-canvas);
-		border: 1px solid var(--border-subtle);
-		border-radius: var(--radius-md);
-		padding: 12px 14px;
-	}
-
-	.blueprint-label {
-		font-size: 10px;
-		font-weight: 700;
-		text-transform: uppercase;
-		letter-spacing: 0.05em;
-		color: var(--text-muted);
-		margin-bottom: 8px;
-	}
-
-	.blueprint-chain {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px;
-		font-size: 11px;
-		font-family: var(--font-mono);
-	}
-
-	.bp-node {
-		padding: 3px 8px;
-		border-radius: var(--radius-sm);
-		font-weight: 600;
-	}
-
-	.bp-area { background: var(--node-area-bg); color: #6ee7b7; border: 1px solid var(--node-area-border); }
-	.bp-project { background: var(--node-project-bg); color: #fcd34d; border: 1px solid var(--node-project-border); }
-	.bp-idea { background: var(--node-idea-bg); color: #7dd3fc; border: 1px solid var(--node-idea-border); }
-	.bp-tag { background: var(--node-tag-bg); color: #fda4af; border: 1px solid var(--node-tag-border); }
-
-	.bp-arrow {
-		color: var(--text-muted);
-		font-size: 11px;
+		font-family: var(--font-sans);
+		font-size: 12px;
+		outline: none;
 	}
 
 	.modal-footer {
-		padding: 16px 24px;
-		border-top: 1px solid var(--border-subtle);
 		display: flex;
 		align-items: center;
-		justify-content: flex-end;
-		gap: 12px;
+		justify-content: space-between;
+		padding: 16px 24px;
+		border-top: 1px solid var(--border-subtle);
+		background: var(--bg-surface-elevated);
 	}
 
-	@media (max-width: 600px) {
-		.grid-2-cols {
-			grid-template-columns: 1fr;
-		}
+	.footer-hint {
+		font-size: 11px;
+		color: var(--text-muted);
+		display: flex;
+		align-items: center;
+		gap: 3px;
+	}
+
+	.footer-hint kbd {
+		background: var(--bg-input);
+		border: 1px solid var(--border-subtle);
+		border-radius: var(--radius-sm);
+		padding: 2px 5px;
+		font-size: 10px;
+		font-family: var(--font-mono);
+	}
+
+	.footer-actions {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+
+	:global(.text-area) { color: var(--node-area); }
+	:global(.text-project) { color: var(--node-project); }
+	:global(.text-tag) { color: var(--node-tag); }
+	:global(.text-entry) { color: var(--node-entry); }
+
+	.btn-xs {
+		padding: 3px 8px;
+		font-size: 11px;
 	}
 </style>

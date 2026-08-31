@@ -8,3 +8,10 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Logs & temp files
+*.log
+uvicorn.log
+.svelte-kit/
+node_modules/
+

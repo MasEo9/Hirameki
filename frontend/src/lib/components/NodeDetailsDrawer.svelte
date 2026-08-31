@@ -1,26 +1,34 @@
 <script lang="ts">
-	import type { GraphNode, GraphData, Idea } from '$lib/types';
+	import type { GraphNode, GraphData, Idea, IdeaStatus, TaskStatus, ProjectItem } from '$lib/types';
+	import { appState } from '$lib/stores/app.svelte';
 	import { 
 		X, 
 		Layers, 
 		Folder, 
 		Lightbulb, 
 		Hash, 
-		ArrowRight, 
-		ArrowLeft, 
+		Sparkles,
+		Clock,
+		Send,
 		Edit3, 
 		Trash2, 
-		Plus 
+		CheckSquare,
+		CheckCircle2,
+		CircleDot
 	} from 'lucide-svelte';
 
-interface Props {
+	interface Props {
 		node?: GraphNode | null;
 		graphData?: GraphData;
 		onClose?: () => void;
 		onSelectNode?: (node: GraphNode) => void;
 		onEditIdea?: (idea: Idea) => void;
 		onDeleteIdea?: (id: string) => void;
-		onAddIdeaInProject?: (area: string, project: string) => void;
+		onAddEntry?: (ideaId: string, content: string) => Promise<void> | void;
+		onDeleteEntry?: (ideaId: string, entryId: string) => Promise<void> | void;
+		onUpdateStatus?: (ideaId: string, status: IdeaStatus) => Promise<void> | void;
+		onUpdateTaskStatus?: (taskId: string, status: TaskStatus) => Promise<void> | void;
+		onDeleteTask?: (taskId: string) => Promise<void> | void;
 	}
 
 	let {
@@ -30,8 +38,15 @@ interface Props {
 		onSelectNode = () => {},
 		onEditIdea = () => {},
 		onDeleteIdea = () => {},
-		onAddIdeaInProject = () => {}
+		onAddEntry = async () => {},
+		onDeleteEntry = async () => {},
+		onUpdateStatus = async () => {},
+		onUpdateTaskStatus = async () => {},
+		onDeleteTask = async () => {}
 	}: Props = $props();
+
+	let newEntryInput = $state('');
+	let isSubmitting = $state(false);
 
 	// Calculate incoming and outgoing connections
 	let connections = $derived.by(() => {
@@ -55,6 +70,62 @@ interface Props {
 
 		return { incoming, outgoing };
 	});
+
+	// Find connected entry nodes for Idea
+	let entryNodes = $derived.by(() => {
+		if (!node || node.label !== 'Idea') return [];
+		return connections.outgoing
+			.filter((c) => c.link.type === 'HAS_ENTRY' && c.targetNode)
+			.map((c) => c.targetNode as GraphNode)
+			.sort((a, b) => {
+				const timeA = a.properties?.created_at || '';
+				const timeB = b.properties?.created_at || '';
+				return timeA.localeCompare(timeB);
+			});
+	});
+
+	// Find connected task nodes for Project
+	let taskNodes = $derived.by(() => {
+		if (!node || node.label !== 'Project') return [];
+		return connections.outgoing
+			.filter((c) => c.link.type === 'HAS_TASK' && c.targetNode)
+			.map((c) => c.targetNode as GraphNode)
+			.sort((a, b) => {
+				const timeA = a.properties?.created_at || '';
+				const timeB = b.properties?.created_at || '';
+				return timeA.localeCompare(timeB);
+			});
+	});
+
+	async function handleQuickAddEntry() {
+		if (!node || node.label !== 'Idea') return;
+		const text = newEntryInput.trim();
+		if (!text) return;
+
+		const ideaId = node.properties.id || node.id.replace('idea:', '');
+		isSubmitting = true;
+		try {
+			await onAddEntry(ideaId, text);
+			newEntryInput = '';
+		} finally {
+			isSubmitting = false;
+		}
+	}
+
+	function formatTimestamp(isoStr: string) {
+		if (!isoStr) return '';
+		try {
+			const d = new Date(isoStr);
+			return d.toLocaleDateString(undefined, {
+				month: 'short',
+				day: 'numeric',
+				hour: '2-digit',
+				minute: '2-digit'
+			});
+		} catch {
+			return isoStr.slice(0, 16).replace('T', ' ');
+		}
+	}
 </script>
 
 {#if node}
@@ -72,6 +143,10 @@ interface Props {
 						<span class="badge badge-idea"><Lightbulb size={13} /> Idea</span>
 					{:else if node.label === 'Tag'}
 						<span class="badge badge-tag"><Hash size={13} /> Tag</span>
+					{:else if node.label === 'Task'}
+						<span class="badge badge-task"><CheckSquare size={13} /> Task</span>
+					{:else if node.label === 'Entry'}
+						<span class="badge badge-entry"><Sparkles size={13} /> Evolution Log</span>
 					{:else}
 						<span class="badge">{node.label}</span>
 					{/if}
@@ -84,36 +159,62 @@ interface Props {
 
 			<!-- Drawer Body -->
 			<div class="drawer-body">
-				<!-- Node Title -->
+				<!-- Node Hero -->
 				<div class="node-hero">
 					<h3 class="node-hero-title">{node.name}</h3>
-					<span class="node-id-text">{node.id}</span>
+					<div class="hero-meta-row">
+						<span class="node-id-text">{node.id}</span>
+						{#if node.label === 'Idea' && node.properties?.status}
+							<span class="badge badge-status-{node.properties.status}">
+								{node.properties.status.replace('_', ' ').toUpperCase()}
+							</span>
+						{/if}
+					</div>
 				</div>
 
-				<!-- Action Buttons for Idea / Project -->
+				<!-- Action Buttons for Idea / Project / Area -->
 				<div class="quick-actions-bar">
 					{#if node.label === 'Idea'}
 						<button
 							class="btn btn-secondary btn-sm"
 							onclick={() => {
 								const ideaId = node.properties.id || node.id.replace('idea:', '');
-								// Find parent project and area from outgoing links
 								let projName = '';
 								let areaName = '';
 								const projLink = connections.outgoing.find((c) => c.link.type === 'BELONGS_TO');
 								if (projLink && projLink.targetNode) {
 									projName = projLink.targetNode.properties.name || projLink.targetNode.name;
 								}
-								const tagLinks = connections.outgoing.filter((c) => c.link.type === 'HAS_TAG');
-								const tagNames = tagLinks.map((t) => (t.targetNode?.properties.name || t.targetNode?.name || '').replace('#', ''));
+								const areaLink = connections.incoming.find((c) => c.link.type === 'HAS_IDEA');
+								if (areaLink && areaLink.targetNode) {
+									areaName = areaLink.targetNode.properties.name || areaLink.targetNode.name;
+								}
+								
+								// Find tags attached to the project
+								let tagNames: string[] = [];
+								if (projLink && projLink.targetNode) {
+									const projTargetId = projLink.targetNode.id;
+									tagNames = graphData.links
+										.filter((l) => {
+											const src = typeof l.source === 'object' ? l.source.id : l.source;
+											return src === projTargetId && l.type === 'HAS_TAG';
+										})
+										.map((l) => {
+											const tgtId = typeof l.target === 'object' ? l.target.id : l.target;
+											const tgtNode = graphData.nodes.find((n) => n.id === tgtId);
+											return (tgtNode?.properties.name || tgtNode?.name || '').replace('#', '');
+										});
+								}
 
 								onEditIdea({
 									id: ideaId,
 									content: node.properties.content || node.name,
 									created_at: node.properties.created_at || '',
+									status: node.properties.status || 'backlog',
 									project: projName,
 									area: areaName,
-									tags: tagNames
+									tags: tagNames,
+									entries: entryNodes.map(e => ({ id: e.properties.id || e.id, content: e.name, created_at: e.properties.created_at || '' }))
 								});
 							}}
 						>
@@ -130,30 +231,189 @@ interface Props {
 							<Trash2 size={14} /> Delete
 						</button>
 					{:else if node.label === 'Project'}
+						{@const projName = node.properties.name || node.name}
+						{@const projObj = appState.projects.find((p) => p.name.toLowerCase() === projName.toLowerCase())}
 						<button
-							class="btn btn-primary btn-sm"
+							class="btn btn-secondary btn-sm"
 							onclick={() => {
-								let areaName = '';
-								const areaLink = connections.outgoing.find((c) => c.link.type === 'PART_OF');
-								if (areaLink && areaLink.targetNode) {
-									areaName = areaLink.targetNode.properties.name || areaLink.targetNode.name;
+								if (projObj) {
+									appState.openEditProjectModal(projObj);
+								} else {
+									appState.openNewProjectModal(node.properties.area || undefined);
 								}
-								onAddIdeaInProject(areaName, node.properties.name || node.name);
 							}}
 						>
-							<Plus size={14} /> Add Idea to Project
+							<Edit3 size={14} /> Edit Project
 						</button>
-					{:else if node.label === 'Area'}
 						<button
-							class="btn btn-primary btn-sm"
+							class="btn btn-danger btn-sm"
 							onclick={() => {
-								onAddIdeaInProject(node.properties.name || node.name, '');
+								if (confirm(`Are you sure you want to delete project "${projName}"?`)) {
+									appState.removeProject(projName);
+									onClose();
+								}
 							}}
 						>
-							<Plus size={14} /> Add Idea in Area
+							<Trash2 size={14} /> Delete
+						</button>
+					{:else if node.label === 'Task'}
+						{@const taskId = node.properties.id || node.id.replace('task:', '')}
+						{@const taskObj = appState.tasks.find((t) => t.id === taskId)}
+						<button
+							class="btn btn-secondary btn-sm"
+							onclick={() => {
+								if (taskObj) {
+									appState.openEditTaskModal(taskObj);
+								}
+							}}
+						>
+							<Edit3 size={14} /> Edit Task
+						</button>
+						<button
+							class="btn btn-danger btn-sm"
+							onclick={() => {
+								if (confirm(`Delete task "${node.name}"?`)) {
+									appState.removeTask(taskId);
+									onClose();
+								}
+							}}
+						>
+							<Trash2 size={14} /> Delete
 						</button>
 					{/if}
 				</div>
+
+				<!-- Description block for Task Node -->
+				{#if node.label === 'Task' && node.properties?.description}
+					<div class="section-box">
+						<h4 class="section-heading">Description</h4>
+						<p class="node-desc-text">{node.properties.description}</p>
+					</div>
+				{/if}
+
+				<!-- Tasks Section for Project Nodes -->
+				{#if node.label === 'Project'}
+					<div class="section-box">
+						<h4 class="section-heading">
+							<CheckSquare size={13} class="inline-icon text-node-task" /> Project Tasks ({taskNodes.length})
+						</h4>
+
+						<div class="drawer-tasks-list">
+							{#if taskNodes.length === 0}
+								<div class="drawer-empty-entries">No tasks created yet for this project.</div>
+							{:else}
+								{#each taskNodes as taskItem (taskItem.id)}
+									{@const taskId = taskItem.properties?.id || taskItem.id.replace('task:', '')}
+									{@const taskStatus = taskItem.properties?.status || 'todo'}
+									{@const isDone = taskStatus === 'done'}
+									<div class="drawer-task-item {isDone ? 'task-done' : ''}">
+										<button
+											class="task-checkbox-btn {isDone ? 'checked' : ''}"
+											onclick={() => onUpdateTaskStatus(taskId, isDone ? 'todo' : 'done')}
+											title={isDone ? 'Mark as To Do' : 'Mark as Done'}
+										>
+											{#if isDone}
+												<CheckCircle2 size={16} class="check-icon-done" />
+											{:else}
+												<CircleDot size={16} class="check-icon-todo" />
+											{/if}
+										</button>
+
+										<div class="task-info-wrap">
+											<span class="task-title-text">{taskItem.properties?.title || taskItem.name}</span>
+											{#if taskItem.properties?.description}
+												<span class="task-sub-desc">{taskItem.properties.description}</span>
+											{/if}
+										</div>
+
+										<div class="task-actions-row">
+											<select
+												class="task-status-pill badge-task-status-{taskStatus}"
+												value={taskStatus}
+												onchange={(e) => onUpdateTaskStatus(taskId, e.currentTarget.value as TaskStatus)}
+												title="Change task status"
+											>
+												<option value="todo">To Do</option>
+												<option value="in_progress">In Progress</option>
+												<option value="done">Done</option>
+											</select>
+
+											<button
+												class="btn-del-entry"
+												title="Delete task"
+												onclick={() => onDeleteTask(taskId)}
+											>
+												<Trash2 size={12} />
+											</button>
+										</div>
+									</div>
+								{/each}
+							{/if}
+						</div>
+					</div>
+				{/if}
+
+				<!-- Research & Evolution Section for Idea Nodes -->
+				{#if node.label === 'Idea'}
+					<div class="section-box">
+						<h4 class="section-heading">
+							<Sparkles size={13} class="inline-icon text-node-entry" /> Research & Evolution Notes ({entryNodes.length})
+						</h4>
+
+						<div class="drawer-entries-list">
+							{#if entryNodes.length === 0}
+								<div class="drawer-empty-entries">No research notes or findings logged yet for this idea.</div>
+							{:else}
+								{#each entryNodes as entry (entry.id)}
+									<div class="drawer-entry-card">
+										<div class="entry-header-row">
+											<span class="entry-time-pill">
+												<Clock size={10} />
+												{formatTimestamp(entry.properties?.created_at)}
+											</span>
+											<button
+												class="btn-del-entry"
+												title="Delete entry"
+												onclick={() => {
+													const ideaId = node.properties.id || node.id.replace('idea:', '');
+													const entryId = entry.properties.id || entry.id.replace('entry:', '');
+													onDeleteEntry(ideaId, entryId);
+												}}
+											>
+												<Trash2 size={11} />
+											</button>
+										</div>
+										<p class="entry-text-p">{entry.properties?.content || entry.name}</p>
+									</div>
+								{/each}
+							{/if}
+
+							<!-- Quick inline entry form in drawer -->
+							<div class="drawer-add-entry-row">
+								<input
+									type="text"
+									placeholder="Add research finding, link, or note..."
+									bind:value={newEntryInput}
+									onkeydown={(e) => {
+										if (e.key === 'Enter') {
+											e.preventDefault();
+											handleQuickAddEntry();
+										}
+									}}
+									class="drawer-entry-input"
+								/>
+								<button
+									class="btn btn-primary btn-icon btn-xs"
+									title="Save research note"
+									onclick={handleQuickAddEntry}
+									disabled={isSubmitting || !newEntryInput.trim()}
+								>
+									<Send size={12} />
+								</button>
+							</div>
+						</div>
+					</div>
+				{/if}
 
 				<!-- Properties Table -->
 				<div class="section-box">
@@ -228,7 +488,7 @@ interface Props {
 
 	.drawer-panel {
 		width: 100%;
-		max-width: 420px;
+		max-width: 440px;
 		height: 100%;
 		background: var(--bg-surface);
 		border-left: 1px solid var(--border-medium);
@@ -271,18 +531,46 @@ interface Props {
 	}
 
 	.node-hero-title {
-		font-size: 16px;
+		font-size: 15px;
 		font-weight: 700;
 		color: var(--text-primary);
 		line-height: 1.4;
-		margin-bottom: 4px;
+		margin-bottom: 6px;
 		word-break: break-word;
+	}
+
+	.hero-meta-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
 	}
 
 	.node-id-text {
 		font-size: 11px;
 		color: var(--text-muted);
 		font-family: var(--font-mono);
+	}
+
+	.node-desc-text {
+		font-size: 13px;
+		color: var(--text-secondary);
+		line-height: 1.5;
+		white-space: pre-wrap;
+	}
+
+	.task-info-wrap {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		min-width: 0;
+	}
+
+	.task-sub-desc {
+		font-size: 11px;
+		color: var(--text-muted);
+		line-height: 1.35;
+		margin-top: 2px;
 	}
 
 	.quick-actions-bar {
@@ -302,6 +590,96 @@ interface Props {
 		text-transform: uppercase;
 		letter-spacing: 0.05em;
 		color: var(--text-muted);
+	}
+
+	.text-node-entry {
+		color: var(--node-entry);
+	}
+
+	:global(.inline-icon) {
+		vertical-align: -2px;
+		margin-right: 2px;
+	}
+
+	.drawer-entries-list {
+		background: var(--bg-canvas);
+		border: 1px solid var(--border-subtle);
+		border-radius: var(--radius-md);
+		padding: 12px;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.drawer-empty-entries {
+		font-size: 12px;
+		color: var(--text-muted);
+		padding: 4px 0;
+	}
+
+	.drawer-entry-card {
+		background: var(--bg-surface);
+		border: 1px solid var(--border-subtle);
+		border-radius: var(--radius-sm);
+		padding: 8px 10px;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.entry-header-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.entry-time-pill {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		font-size: 10px;
+		color: var(--text-muted);
+		font-family: var(--font-mono);
+	}
+
+	.btn-del-entry {
+		background: transparent;
+		border: none;
+		color: var(--text-muted);
+		cursor: pointer;
+		padding: 0 2px;
+	}
+
+	.btn-del-entry:hover {
+		color: var(--danger);
+	}
+
+	.entry-text-p {
+		font-size: 12px;
+		color: var(--text-primary);
+		line-height: 1.4;
+	}
+
+	.drawer-add-entry-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin-top: 4px;
+	}
+
+	.drawer-entry-input {
+		flex: 1;
+		background: var(--bg-surface);
+		border: 1px solid var(--border-subtle);
+		border-radius: var(--radius-sm);
+		padding: 6px 10px;
+		font-size: 12px;
+		color: var(--text-primary);
+		outline: none;
+	}
+
+	.drawer-entry-input:focus {
+		border-color: var(--border-focus);
 	}
 
 	.properties-list {
@@ -365,6 +743,100 @@ interface Props {
 		cursor: pointer;
 		text-align: left;
 		transition: all var(--transition-fast);
+	}
+
+	.drawer-tasks-list {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.drawer-task-item {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		background: var(--bg-surface-elevated);
+		border: 1px solid var(--border-subtle);
+		border-radius: var(--radius-sm);
+		padding: 7px 10px;
+		transition: all var(--transition-fast);
+	}
+
+	.drawer-task-item.task-done {
+		opacity: 0.7;
+	}
+
+	.drawer-task-item.task-done .task-title-text {
+		text-decoration: line-through;
+		color: var(--text-muted);
+	}
+
+	.task-checkbox-btn {
+		background: transparent;
+		border: none;
+		padding: 0;
+		cursor: pointer;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.check-icon-done {
+		color: var(--success);
+	}
+
+	.check-icon-todo {
+		color: var(--text-muted);
+	}
+
+	.task-title-text {
+		flex: 1;
+		font-size: 12px;
+		color: var(--text-primary);
+		line-height: 1.3;
+	}
+
+	.task-actions-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.task-status-pill {
+		font-size: 10px;
+		font-weight: 600;
+		padding: 2px 6px;
+		border-radius: var(--radius-full);
+		border: 1px solid var(--border-subtle);
+		background: var(--bg-surface);
+		color: var(--text-secondary);
+		cursor: pointer;
+		outline: none;
+	}
+
+	.badge-task-status-todo {
+		border-color: rgba(245, 158, 11, 0.3);
+		color: #fcd34d;
+	}
+
+	.badge-task-status-in_progress {
+		border-color: rgba(56, 189, 248, 0.3);
+		color: #7dd3fc;
+	}
+
+	.badge-task-status-done {
+		border-color: rgba(16, 185, 129, 0.3);
+		color: #6ee7b7;
+	}
+
+	.badge-task {
+		background: rgba(236, 72, 153, 0.15);
+		border: 1px solid rgba(236, 72, 153, 0.3);
+		color: #f472b6;
+	}
+
+	.text-node-task {
+		color: #ec4899;
 	}
 
 	.conn-item:hover {
